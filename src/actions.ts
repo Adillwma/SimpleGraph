@@ -1,13 +1,13 @@
-import { columnsFromRows, parseLegacy, parseTable, toDelimited } from './core/importer';
+import { columnsFromRows, hasHeader, parseLegacy, parseTable, toDelimited } from './core/importer';
 import { colLetter } from './core/numbers';
 import { buildFigure } from './core/plot';
-import { deserialize, newProject, serialize } from './core/project';
+import { deserialize, isEmpty, newProject, serialize } from './core/project';
 import { toPDF, toPNG, toSVG, toTIFF } from './core/render';
 import { calculate, cellText, rowCount } from './core/table';
 import type { Project } from './core/types';
 import { loadFont } from './fonts';
 import { fileStamp, openFile, pickSave, readAgain, setTitle, write, writeDataBeside, type Opened } from './platform';
-import { freshFigure, get, replaceDoc, set, toast } from './store';
+import { ask, deleteColumns, deleteRows, freshFigure, get, isDirty, moveTo, pasteRows, putCells, range, replaceDoc, set, toast, update } from './store';
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const attempt = <A extends unknown[]>(f: (...a: A) => Promise<void>) => (...a: A) => f(...a).catch((e: unknown) => toast(message(e), 'error'));
@@ -37,7 +37,11 @@ async function rowsFrom(o: Opened): Promise<string[][]> {
 export async function load(o: Opened) {
   const base = o.file.name.replace(/\.[^.]*$/, '');
   if (/\.xls$/i.test(o.file.name)) throw new Error('Old .xls files can’t be read. Save it as .xlsx or CSV, or copy and paste the cells.');
-  if (/\.sgraph$/i.test(o.file.name)) return replaceDoc(deserialize(decode(o.bytes)), o.file, base, true);
+  if (/\.sgraph$/i.test(o.file.name)) {
+    const project = deserialize(decode(o.bytes));
+    if (await keepWork(`opening ${o.file.name}`)) replaceDoc(project, o.file, base, true);
+    return;
+  }
   const legacy = /\.txt$/i.test(o.file.name) ? parseLegacy(decode(o.bytes)) : null;
   let project: Project;
   if (legacy) project = legacy;
@@ -46,27 +50,87 @@ export async function load(o: Opened) {
     if (!rows.length) throw new Error(`${o.file.name} has no data in it.`);
     project = { version: 2, columns: columnsFromRows(rows), figure: freshFigure(get().project.figure) };
   }
-  replaceDoc(project, null, base, true, o.file);
+  if (await keepWork(`opening ${o.file.name}`)) replaceDoc(project, null, base, true, o.file);
 }
 export const loadFile = attempt(load);
 
 export const open = attempt(async () => { const o = await openFile(); if (o) await load(o); });
 
-export function newFigure() {
+export async function newFigure() {
+  if (!(await keepWork('starting a new figure'))) return;
   const p = newProject();
   replaceDoc({ ...p, figure: freshFigure(get().project.figure) }, null, '', true);
   set({ focusGrid: get().focusGrid + 1 });
   toast('Started a new figure', 'ok', true);
 }
 
-export const save = attempt(async (as: boolean) => {
+/** True once the project is on disk; false if the user cancelled or it failed. */
+async function saveProject(as: boolean): Promise<boolean> {
   const { project, file, name } = get();
   const target = (!as && file) || (await pickSave(`${name || 'figure'}.sgraph`, 'SimpleGraph project', 'sgraph'));
-  if (!target) return;
+  if (!target) return false;
   await write(target, encode(serialize(project)));
   set({ file: target.id === null ? null : target, name: target.name.replace(/\.sgraph$/i, ''), saved: project });
   toast(`Saved ${target.name}`);
-});
+  return true;
+}
+export const save = attempt(async (as: boolean) => { await saveProject(as); });
+
+/** Offer to save unsaved changes. False means stop: the user cancelled, or saving didn't happen. */
+export async function keepWork(before: string): Promise<boolean> {
+  if (!isDirty()) return true;
+  const a = await ask('Save your changes?', `“${get().name || 'Untitled'}” has changes that aren’t saved. Save them before ${before}?`, [
+    { id: 'save', label: 'Save' }, { id: 'discard', label: 'Don’t save', danger: true }]);
+  if (a !== 'save') return a === 'discard';
+  try { return await saveProject(false); } catch (e) { toast(message(e), 'error'); return false; }
+}
+
+const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
+
+/** How many filled cells a block would replace with something else. */
+function replaced(row: number, col: number, block: string[][]): number {
+  const { columns } = get().project;
+  let n = 0;
+  block.forEach((r, i) => r.forEach((v, k) => {
+    const c = columns[col + k];
+    if (!c) return;
+    if (c.formula) n += i === 0 ? 1 : 0; // the formula itself
+    else { const old = (c.cells[row + i] ?? '').trim(); if (old && old !== v.trim()) n++; }
+  }));
+  return n;
+}
+async function mayReplace(n: number): Promise<boolean> {
+  return n === 0 || (await ask('Replace existing data?', `This will replace ${count(n, 'filled cell')} in the table.`, [{ id: 'yes', label: 'Replace', danger: true }])) === 'yes';
+}
+
+export async function paste(rows: string[][]) {
+  if (!rows.length) return;
+  const { r0, c0 } = range(get().cursor);
+  const body = r0 === 0 && hasHeader(rows) ? rows.slice(1) : rows;
+  if (isEmpty(get().project) || (await mayReplace(replaced(r0, c0, body)))) pasteRows(rows);
+}
+
+/** A list typed into one cell. The cell being edited was changed on purpose, so only those below count. */
+export async function fillDown(row: number, col: number, list: string[], then: () => void) {
+  const block = list.map((v) => [v]);
+  if (!(await mayReplace(replaced(row + 1, col, block.slice(1))))) return;
+  putCells(row, col, block);
+  then();
+}
+
+export async function removeColumn(col: number) {
+  const c = get().project.columns[col]!;
+  const filled = c.cells.filter((v) => v.trim()).length;
+  if ((filled || c.formula) && (await ask(`Delete column ${colLetter(col)}?`, `“${c.name || `Column ${colLetter(col)}`}” contains ${c.formula ? 'a calculation' : count(filled, 'value')}.`, [{ id: 'yes', label: 'Delete', danger: true }])) !== 'yes') return;
+  deleteColumns(col, col);
+}
+export async function removeRows(r0: number, r1: number) {
+  const filled = get().project.columns.reduce((n, c) => n + (c.formula ? 0 : c.cells.slice(r0, r1 + 1).filter((v) => v.trim()).length), 0);
+  const what = r0 === r1 ? `row ${r0 + 1}` : `rows ${r0 + 1} to ${r1 + 1}`;
+  if (filled && (await ask(`Delete ${what}?`, `${count(filled, 'value')} will be removed from the table.`, [{ id: 'yes', label: 'Delete', danger: true }])) !== 'yes') return;
+  deleteRows(r0, r1);
+  moveTo(r0, get().cursor.col);
+}
 
 /** The table as it appears, including calculated columns. */
 export function tableRows(p: Project): string[][] {
@@ -125,11 +189,24 @@ export function follow(on: boolean) {
         if (get().following !== file) return;
         last = stamp;
         const fresh = columnsFromRows(rows);
-        const p = get().project;
+        const { fileCells } = get();
+        const edited = fileCells?.some((cells, i) => { const c = get().project.columns[i]; return !c || (!c.formula && c.cells !== cells); });
+        if (edited) {
+          const a = await ask('Replace your edits?', `You have edited the table since it was read from ${file.name}. Following the file replaces those edits with what it contains.`, [
+            // This can appear while the user is typing, so Enter must do the safe thing.
+            { id: 'keep', label: 'Keep my edits' }, { id: 'yes', label: 'Use the file', danger: true }]);
+          if (get().following !== file) return;
+          if (a !== 'yes') { follow(false); toast(`Stopped following ${file.name}. Your edits are kept.`); return; }
+          update((p) => ({ ...p })); // a step to undo back to
+        }
         // Keep every name, role, style and excluded point; only the numbers change.
+        const p = get().project;
+        // New readings in an otherwise untouched import are already safe in their own file.
+        const clean = p === get().saved && get().file === null;
         const columns = [...p.columns];
         fresh.forEach((c, i) => { columns[i] = columns[i] ? (columns[i]!.formula ? columns[i]! : { ...columns[i]!, cells: c.cells }) : c; });
-        set({ project: { ...p, columns } });
+        const project = { ...p, columns };
+        set({ project, fileCells: fresh.map((_, i) => columns[i]!.cells), ...(clean ? { saved: project } : {}) });
       }
     } catch { /* briefly locked or mid-write: try again on the next tick */ }
     timer = setTimeout(tick, 1000);

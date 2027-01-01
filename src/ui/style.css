@@ -156,3 +156,9 @@ kbd { font: inherit; border: 1px solid var(--line); border-bottom-width: 2px; bo
 .toast { display: flex; gap: 10px; align-items: center; background: #1b1d21; color: #fff; padding: 8px 8px 8px 14px; border-radius: 8px; box-shadow: 0 6px 24px #0005; max-width: 560px; }
 .toast.error { background: #8c1d18; } .toast button { background: #ffffff22; border: 0; color: inherit; } .toast button:hover { background: #ffffff44 !important; }
 .drop { position: fixed; inset: 10px; z-index: 40; border: 3px dashed var(--accent); border-radius: 14px; background: color-mix(in srgb, var(--accent) 14%, transparent); display: grid; place-items: center; font-size: 24px; font-weight: 600; pointer-events: none; }
+
+.confirm { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); padding: 20px 22px; width: 400px; box-shadow: 0 16px 60px #0006; }
+.confirm::backdrop { background: #0006; }
+.confirm h2 { margin: 0 0 6px; font-size: 17px; } .confirm p { margin: 0 0 18px; color: var(--dim); font-size: 14px; overflow-wrap: anywhere; }
+.confirm div { display: flex; gap: 8px; } .confirm button { padding: 6px 14px; } .confirm button:last-child { margin-left: auto; }
+button.primary.destroy, button.primary.destroy:hover:not(:disabled) { background: #b3261e; border-color: #b3261e; color: #fff; }

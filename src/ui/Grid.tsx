@@ -4,8 +4,8 @@ import { colLetter, parseCell, parseDate } from '../core/numbers';
 import { calculate, cellText, kindOf, rowCount } from '../core/table';
 import { FUNCTION_NAMES } from '../core/expr';
 import type { Role } from '../core/types';
-import { clearCells, deleteColumns, deleteRows, insertColumn, insertRow, moveTo, pasteRows, putCells, range, set, setColumn, setExcluded, useStore, get } from '../store';
-import { copyText } from '../actions';
+import { clearCells, insertColumn, insertRow, moveTo, putCells, range, set, setColumn, setExcluded, useStore, get } from '../store';
+import { copyText, fillDown, paste, removeColumn, removeRows } from '../actions';
 import { Popover } from './controls';
 
 const ROW = 25, HEAD = 56, NUM = 44, COL = 96;
@@ -73,8 +73,14 @@ export function Grid({ colors, activeCol }: { colors: Map<string, string>; activ
       finished.current = edit;
       const old = cellText(cols[edit.col]!, edit.row, calc);
       const list = asList(edit.text);
-      if (list) { putCells(edit.row, edit.col, list.map((v) => [v])); dr = dr ? list.length : 0; }
-      else if (edit.text !== old) putCells(edit.row, edit.col, [[edit.text]]);
+      if (list) {
+        const { row, col } = edit;
+        setEdit(null);
+        void fillDown(row, col, list, () => go(row + (dr ? list.length : 0), col + dc));
+        keys.current?.focus({ preventScroll: true });
+        return;
+      }
+      if (edit.text !== old) putCells(edit.row, edit.col, [[edit.text]]);
       setEdit(null);
       go(edit.row + dr, edit.col + dc);
     }
@@ -137,7 +143,7 @@ export function Grid({ colors, activeCol }: { colors: Map<string, string>; activ
         ref={keys} className="keys" aria-label="Data table. Type to edit the selected cell, or paste from a spreadsheet." autoFocus spellCheck={false} value="" onChange={() => {}} onKeyDown={onKey}
         onCopy={(e) => { e.preventDefault(); e.clipboardData.setData('text/plain', copy()); }}
         onCut={(e) => { e.preventDefault(); e.clipboardData.setData('text/plain', copy()); clearCells(); }}
-        onPaste={(e) => { e.preventDefault(); e.stopPropagation(); pasteRows(parseTable(e.clipboardData.getData('text/plain'))); }}
+        onPaste={(e) => { e.preventDefault(); e.stopPropagation(); void paste(parseTable(e.clipboardData.getData('text/plain'))); }}
       />
       <div style={{ width: full + 44, height: HEAD + total * ROW, position: 'relative' }}>
         <div className="grid-head" style={{ height: HEAD }}>
@@ -231,7 +237,7 @@ function ColumnMenu({ col, x, y, error, onClose }: { col: number; x: number; y: 
         <div className="menu-row">
           <button type="button" onClick={act(() => insertColumn(col))}>Insert left</button>
           <button type="button" onClick={act(() => insertColumn(col + 1))}>Insert right</button>
-          <button type="button" className="danger" onClick={act(() => deleteColumns(col, col))}>Delete</button>
+          <button type="button" className="danger" onClick={act(() => void removeColumn(col))}>Delete</button>
         </div>
       </div>
     </Popover>
@@ -250,7 +256,7 @@ function RowMenu({ rows: [r0, r1], x, y, onClose }: { rows: [number, number]; x:
         <button type="button" className="item" onClick={act(() => setExcluded(ys.map((c) => c.id), r0, r1, !out))}>{out ? `Use ${n} again` : `Leave ${n} out of plots and fits`}</button>
         <button type="button" className="item" onClick={act(() => insertRow(r0))}>Insert row above</button>
         <button type="button" className="item" onClick={act(() => void copyText(toDelimited(Array.from({ length: r1 - r0 + 1 }, (_, i) => cols.map((c) => c.cells[r0 + i] ?? '')), '\t'), 'Row'))}>Copy</button>
-        <button type="button" className="item danger" onClick={act(() => deleteRows(r0, r1))}>Delete {n}</button>
+        <button type="button" className="item danger" onClick={act(() => void removeRows(r0, r1))}>Delete {n}</button>
       </div>
     </Popover>
   );

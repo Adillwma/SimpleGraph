@@ -10,7 +10,8 @@ import './ui/style.css';
 
 const [, session, file] = await Promise.all([initFonts(), loadSession(), startupFile().catch(() => null)]);
 if (session) {
-  try { replaceDoc(deserialize(session.json), null, session.name, false); set({ past: [] }); } catch (e) { console.error(e); }
+  try { replaceDoc(deserialize(session.json), null, session.name, session.saved ?? false); set({ past: [] }); } catch (e) { console.error(e); }
 }
-if (file) await loadFile(file);
 createRoot(document.getElementById('root')!).render(<App />);
+// After the interface is up, since it may have to ask about unsaved work.
+if (file) void loadFile(file);

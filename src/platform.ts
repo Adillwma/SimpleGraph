@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 
 /** A file the user picked. `id` exists only in the desktop app, where it can be re-read and overwritten. */
 export interface FileRef { name: string; id: number | null }
@@ -65,4 +66,12 @@ export async function writeDataBeside(figure: FileRef, bytes: Uint8Array<ArrayBu
 export const fileStamp = (id: number) => invoke<string>('file_stamp', { id });
 export const readAgain = (f: FileRef) => read({ id: f.id!, name: f.name });
 export const setPinned = (pinned: boolean) => invoke('set_pinned', { pinned });
+export const setUnsaved = (unsaved: boolean) => invoke('set_unsaved', { unsaved });
+export const closeWindow = () => invoke('close_window');
+/** Runs when the user tries to close the window with unsaved work. */
+export function onCloseRequest(f: () => Promise<void>): () => void {
+  if (!isDesktop) return () => {};
+  const stop = listen('close-requested', () => { void invoke('close_seen'); void f(); });
+  return () => void stop.then((s) => s());
+}
 export const setTitle = (title: string) => { document.title = title; if (isDesktop) void invoke('set_title', { title }); };

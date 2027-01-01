@@ -3,9 +3,10 @@
 mod files;
 
 use files::{Files, Handle};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use tauri::{
     ipc::{InvokeBody, Request, Response},
-    AppHandle, State, WebviewWindow,
+    AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent,
 };
 use tauri_plugin_dialog::DialogExt;
 
@@ -29,9 +30,7 @@ async fn pick_open(app: AppHandle, files: State<'_, Files>) -> Result<Option<Han
         .add_filter("All files", &["*"])
         .blocking_pick_file();
     match picked {
-        Some(p) => Ok(Some(
-            files.grant(p.into_path().map_err(|e| e.to_string())?),
-        )),
+        Some(p) => Ok(Some(files.grant(p.into_path().map_err(|e| e.to_string())?))),
         None => Ok(None),
     }
 }
@@ -105,9 +104,7 @@ async fn write_data_beside(
 
 #[tauri::command]
 fn set_pinned(window: WebviewWindow, pinned: bool) -> Result<(), String> {
-    window
-        .set_always_on_top(pinned)
-        .map_err(|e| e.to_string())
+    window.set_always_on_top(pinned).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -115,10 +112,46 @@ fn set_title(window: WebviewWindow, title: String) -> Result<(), String> {
     window.set_title(&title).map_err(|e| e.to_string())
 }
 
+#[derive(Default)]
+struct Closing {
+    unsaved: AtomicBool,
+    /// The interface was told about a close request and has not reacted yet.
+    waiting: AtomicBool,
+}
+
+#[tauri::command]
+fn set_unsaved(closing: State<Closing>, unsaved: bool) {
+    closing.unsaved.store(unsaved, SeqCst);
+}
+
+#[tauri::command]
+fn close_seen(closing: State<Closing>) {
+    closing.waiting.store(false, SeqCst);
+}
+
+#[tauri::command]
+fn close_window(window: WebviewWindow) -> Result<(), String> {
+    window.destroy().map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Files::default())
+        .manage(Closing::default())
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let closing = window.state::<Closing>();
+                // If the interface never answered the last request it has hung, so a second
+                // attempt closes the window rather than trapping the user.
+                if closing.unsaved.load(SeqCst)
+                    && !closing.waiting.swap(true, SeqCst)
+                    && window.emit("close-requested", ()).is_ok()
+                {
+                    api.prevent_close();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             startup_file,
             pick_open,
@@ -128,7 +161,10 @@ fn main() {
             write_file,
             write_data_beside,
             set_pinned,
-            set_title
+            set_title,
+            set_unsaved,
+            close_seen,
+            close_window
         ])
         .run(tauri::generate_context!())
         .expect("error while running SimpleGraph");

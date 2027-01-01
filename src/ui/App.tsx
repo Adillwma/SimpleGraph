@@ -1,18 +1,21 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { copyFigure, exportFigure, follow, FORMATS, loadFile, newFigure, open, save, syncTitle, type ExportOptions, type Format } from '../actions';
+import { copyFigure, exportFigure, follow, FORMATS, keepWork, loadFile, newFigure, open, paste as pasteTable, save, syncTitle, type ExportOptions, type Format } from '../actions';
 import { parseTable } from '../core/importer';
 import { buildFigure } from '../core/plot';
 import { isEmpty, serialize } from '../core/project';
-import { fromBlob, isDesktop, setPinned } from '../platform';
+import { closeWindow, fromBlob, isDesktop, onCloseRequest, setPinned, setUnsaved } from '../platform';
 import { preference, remember, saveSession } from '../session';
-import { dismiss, get, pasteRows, redo, undo, useStore } from '../store';
+import { dismiss, get, isDirty, redo, set, undo, useStore } from '../store';
 import { NumberInput, Popover, Segmented, Toggle } from './controls';
+import { Confirm } from './Confirm';
 import { Grid } from './Grid';
 import { currentSeries, Inspector } from './Inspector';
 import { Plot } from './Plot';
 
 const isTyping = (e: Event) => { const t = e.target as HTMLElement; return (t.tagName === 'INPUT' && !['checkbox', 'range', 'color'].includes((t as HTMLInputElement).type)) || (t.tagName === 'TEXTAREA' && !t.classList.contains('keys')); };
 const cmd = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+';
+
+const sessionNow = () => ({ json: serialize(get().project), name: get().name, saved: !isDirty() });
 
 export function App() {
   const project = useStore((s) => s.project);
@@ -26,6 +29,8 @@ export function App() {
   const source = useStore((s) => s.source);
   const toasts = useStore((s) => s.toasts);
   const series = useStore((s) => s.series);
+  const question = useStore((s) => s.question);
+  const dirty = project !== saved && !isEmpty(project);
   const [exporting, setExporting] = useState(false);
   const [dropping, setDropping] = useState(false);
   const [pinned, pin] = useState(() => preference('pinned', false));
@@ -35,25 +40,39 @@ export function App() {
   useEffect(() => { if (isDesktop) void setPinned(pinned); remember('pinned', pinned); }, [pinned]);
   useEffect(syncTitle, [name, project, saved]);
   useEffect(() => {
-    const store = () => void saveSession({ json: serialize(get().project), name: get().name });
+    const store = () => void saveSession(sessionNow());
     const t = setTimeout(store, 400);
     addEventListener('pagehide', store);
     return () => { clearTimeout(t); removeEventListener('pagehide', store); };
-  }, [project, name]);
+  }, [project, name, saved]);
+
+  useEffect(() => {
+    if (isDesktop) { void setUnsaved(dirty); return; }
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    addEventListener('beforeunload', warn);
+    return () => removeEventListener('beforeunload', warn);
+  }, [dirty]);
+  useEffect(() => onCloseRequest(async () => {
+    if (!(await keepWork('closing'))) return;
+    await saveSession(sessionNow());
+    await closeWindow();
+  }), []);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (get().question) { if (e.ctrlKey || e.metaKey) e.preventDefault(); return; }
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const k = e.key.toLowerCase();
       if ((k === 'z' || k === 'y') && isTyping(e)) return; // the text field has its own undo
-      const f = { o: () => void open(), s: () => void save(e.shiftKey), e: () => { if (!isEmpty(get().project)) setExporting(true); }, n: newFigure, z: e.shiftKey ? redo : undo, y: redo }[k] ?? (k === 'c' && e.shiftKey ? () => void copyFigure() : null);
+      const f = { o: () => void open(), s: () => void save(e.shiftKey), e: () => { if (!isEmpty(get().project)) setExporting(true); }, n: () => void newFigure(), z: e.shiftKey ? redo : undo, y: redo }[k] ?? (k === 'c' && e.shiftKey ? () => void copyFigure() : null);
       if (f) { e.preventDefault(); f(); }
     };
     const paste = (e: ClipboardEvent) => {
-      if (isTyping(e)) return;
+      if (isTyping(e) || get().question) return;
       const file = e.clipboardData?.files[0];
       const text = e.clipboardData?.getData('text/plain');
-      if (text) { e.preventDefault(); pasteRows(parseTable(text)); }
+      if (text) { e.preventDefault(); void pasteTable(parseTable(text)); }
       else if (file) { e.preventDefault(); void fromBlob(file).then(loadFile); }
     };
     addEventListener('keydown', key);
@@ -72,13 +91,13 @@ export function App() {
     >
       <header>
         <img src="./icon.png" alt="" width={26} height={26} />
-        <button type="button" onClick={newFigure} title={`New figure (${cmd}N)`}>New</button>
+        <button type="button" onClick={() => void newFigure()} title={`New figure (${cmd}N)`}>New</button>
         <button type="button" onClick={() => void open()} title={`Open data or a project (${cmd}O)`}>Open</button>
         <button type="button" onClick={() => void save(false)} title={`Save the project, so you can edit it later (${cmd}S)`}>Save</button>
         <span className="sep" />
         <button type="button" disabled={!canUndo} onClick={undo} title={`Undo (${cmd}Z)`} aria-label="Undo">↶</button>
         <button type="button" disabled={!canRedo} onClick={redo} title={`Redo (${cmd}Shift+Z)`} aria-label="Redo">↷</button>
-        <span className="doc-name">{name || 'Untitled'}{project !== saved && !empty && <em> not saved</em>}</span>
+        <span className="doc-name">{name || 'Untitled'}{dirty && <em> not saved</em>}</span>
         {source?.id != null && <button type="button" aria-pressed={!!following} className={following ? 'live' : ''} title={`Update the plot whenever ${source.name} changes`} onClick={() => follow(!following)}>{following ? '● Live' : 'Follow file'}</button>}
         {isDesktop && <button type="button" aria-pressed={pinned} className={pinned ? 'on' : ''} title="Keep this window above all others" onClick={() => pin(!pinned)}>Pin on top</button>}
         <button type="button" disabled={empty} onClick={() => void copyFigure()} title={`Copy the figure as an image (${cmd}Shift+C)`}>Copy figure</button>
@@ -94,6 +113,7 @@ export function App() {
         <Plot built={built} stale={shown !== project} />
         <Inspector built={built} />
       </main>
+      {question && <Confirm q={question} onClosed={() => { if (document.activeElement === document.body) set({ focusGrid: get().focusGrid + 1 }); }} />}
       {dropping && <div className="drop">Drop to open</div>}
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}><span>{t.text}</span>{t.undo && <button type="button" onClick={() => { undo(); dismiss(t.id); }}>Undo</button>}<button type="button" aria-label="Dismiss" onClick={() => dismiss(t.id)}>×</button></div>)}

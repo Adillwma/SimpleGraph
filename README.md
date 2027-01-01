@@ -32,6 +32,7 @@ SimpleGraph is a small desktop app for turning measurements into figures: in the
 - A cell that isn't a number turns red and is listed below the plot. Nothing is dropped in silence.
 - The screen and every export are drawn from the same description, so what you see is what you get.
 - Saving data beside a figure never replaces an existing file.
+- You are asked before unsaved work is closed or replaced, and before data is deleted or pasted over.
 - Everything can be undone, and your work is still there after closing the app.
 - A fit that fails or is doubtful says so, and why.
 

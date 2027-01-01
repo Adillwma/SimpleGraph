@@ -11,6 +11,16 @@ interface Doc {
   name: string;
   /** The data file this was imported from, which can be followed for changes. */
   source: FileRef | null;
+  /** The cells as last read from `source`, to tell whether the user has edited them since. */
+  fileCells: string[][] | null;
+}
+
+export interface Question {
+  title: string;
+  text: string;
+  /** First is the default. Escape and Cancel both answer null. */
+  choices: { id: string; label: string; danger?: boolean }[];
+  answer: (id: string | null) => void;
 }
 export interface Cursor { row: number; col: number; row2: number; col2: number }
 export type Tab = 'series' | 'axes' | 'figure';
@@ -28,12 +38,13 @@ export interface State extends Doc {
   following: FileRef | null;
   /** Increments to ask the table to take focus. */
   focusGrid: number;
+  question: Question | null;
 }
 
 const blank = newProject();
 let state: State = {
-  project: blank, file: null, name: '', source: null, saved: blank, past: [], future: [],
-  cursor: { row: 0, col: 0, row2: 0, col2: 0 }, series: null, tab: 'series', toasts: [], following: null, focusGrid: 0,
+  project: blank, file: null, name: '', source: null, fileCells: null, saved: blank, past: [], future: [],
+  cursor: { row: 0, col: 0, row2: 0, col2: 0 }, series: null, tab: 'series', toasts: [], following: null, focusGrid: 0, question: null,
 };
 const listeners = new Set<() => void>();
 const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
@@ -41,7 +52,7 @@ export const get = () => state;
 export function set(patch: Partial<State>) { state = { ...state, ...patch }; listeners.forEach((f) => f()); }
 export const useStore = <T,>(pick: (s: State) => T): T => useSyncExternalStore(subscribe, () => pick(state));
 
-const doc = (): Doc => ({ project: state.project, file: state.file, name: state.name, source: state.source });
+const doc = (): Doc => ({ project: state.project, file: state.file, name: state.name, source: state.source, fileCells: state.fileCells });
 let lastKey = '', lastTime = 0;
 
 /** Change the project. Edits with the same `key` in quick succession (sliders, typing) undo as one step. */
@@ -58,8 +69,15 @@ export function update(f: (p: Project) => Project, key = '') {
 export function replaceDoc(project: Project, file: FileRef | null, name: string, saved: boolean, source: FileRef | null = null) {
   lastKey = '';
   const home = { row: 0, col: 0, row2: 0, col2: 0 };
-  set({ past: [...state.past.slice(-199), doc()], future: [], project, file, name, source, saved: saved ? project : null, cursor: home, series: null, following: null, tab: 'series' });
+  set({ past: [...state.past.slice(-199), doc()], future: [], project, file, name, source, fileCells: source ? project.columns.map((c) => c.cells) : null, saved: saved ? project : null, cursor: home, series: null, following: null, tab: 'series' });
 }
+
+/** Ask before doing something that could lose work. Null means cancel. */
+export function ask(title: string, text: string, choices: Question['choices']): Promise<string | null> {
+  if (state.question) return Promise.resolve(null); // one question at a time
+  return new Promise((done) => set({ question: { title, text, choices, answer: (id) => { set({ question: null }); done(id); } } }));
+}
+export const isDirty = (s: State = state) => s.project !== s.saved && !isEmpty(s.project);
 
 export function undo() {
   const d = state.past.at(-1);

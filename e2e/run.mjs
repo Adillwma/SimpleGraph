@@ -122,6 +122,8 @@ const tests = {
     await shot(page, '3-zooming');
     await page.mouse.up();
     await page.getByText('Show all data').click();
+    await page.getByText('Show all data').waitFor({ state: 'hidden' });
+    await page.locator('.paper:not(.stale)').waitFor(); // redrawn at full scale
     assert.equal(n, 0);
     // click a point
     const hit = await page.evaluate(() => { const p = document.querySelector('[data-tag^="series:"][fill]:not([fill="none"]):not([opacity])'); const b = p.getBoundingClientRect(); return { x: b.left, y: b.bottom }; });
@@ -148,7 +150,7 @@ const tests = {
     await expectFigure(page, /Run 1/);
     const [d] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
     await d.saveAs(out + 'p.sgraph');
-    await page.keyboard.press('Control+n');
+    await page.keyboard.press('Control+n'); // just saved, so no question
     await page.getByText('Paste your data').waitFor();
     const open = async (f) => { const [c] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+o')]); await c.setFiles(f); };
     await open(out + 'p.sgraph');
@@ -160,6 +162,70 @@ const tests = {
     await open(out + 'bad.sgraph');
     await page.locator('.toast.error').waitFor();
     assert.equal(await page.locator('.series-item').count(), 4); // nothing lost
+  },
+  async 'asks before unsaved work is replaced'(page) {
+    const dialog = page.locator('dialog.confirm');
+    const press = (name) => dialog.getByRole('button', { name, exact: true }).click();
+    await page.keyboard.press('Control+n'); // nothing to lose
+    assert.equal(await dialog.count(), 0);
+    await paste(page, DATA);
+    await expectFigure(page, /Run 1/);
+    await page.keyboard.press('Control+n');
+    await dialog.waitFor();
+    await shot(page, '8-confirm');
+    await page.keyboard.press('Control+n'); // shortcuts are ignored meanwhile
+    await page.keyboard.press('Escape');
+    assert.equal(await dialog.count(), 0);
+    await expectFigure(page, /Run 1/);
+    // opening asks too, and Cancel keeps the work
+    writeFileSync(out + 'other.csv', 'Dose,Reply\n1,2\n2,3\n');
+    const pick = async () => { const [c] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+o')]); await c.setFiles(out + 'other.csv'); };
+    await pick(); await press('Cancel');
+    await expectFigure(page, /Run 1/);
+    // Save writes the file first
+    await pick();
+    const [d] = await Promise.all([page.waitForEvent('download'), press('Save')]);
+    assert.match(d.suggestedFilename(), /\.sgraph$/);
+    await expectFigure(page, /Reply/);
+    await pick(); // unchanged import: no question
+    await page.waitForTimeout(300);
+    assert.equal(await dialog.count(), 0);
+    await page.keyboard.type('5'); await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'New' }).click();
+    await press('Don’t save');
+    await page.getByText('Paste your data').waitFor();
+  },
+  async 'asks before deleting or pasting over data'(page) {
+    const dialog = page.locator('dialog.confirm');
+    const press = (name) => dialog.getByRole('button', { name, exact: true }).click();
+    const cell = (n) => page.locator('.cell').nth(n).textContent();
+    await paste(page, DATA);
+    await expectFigure(page, /Run 1/);
+    await page.keyboard.press('Control+Home');
+    await paste(page, '9\n8\n7');
+    assert.match(await dialog.innerText(), /3 filled cells/);
+    await press('Cancel');
+    assert.equal(await cell(0), '1');
+    await page.keyboard.type('9, 8, 7'); await page.keyboard.press('Enter');
+    assert.match(await dialog.innerText(), /2 filled cells/);
+    await page.keyboard.press('Enter'); // the default button
+    await page.waitForFunction(() => document.querySelectorAll('.cell')[3].textContent === '8');
+    await page.keyboard.press('Control+z'); // focus is back in the table
+    await page.waitForFunction(() => document.querySelectorAll('.cell')[3].textContent === '2');
+    await page.getByLabel(/Column C/).first().click();
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    assert.match(await dialog.innerText(), /contains 6 values/);
+    await press('Cancel');
+    assert.equal(await page.locator('.col-head').count(), 3);
+    await page.getByLabel('Row 2', { exact: true }).click({ button: 'right' });
+    await page.getByRole('button', { name: 'Delete row' }).click();
+    await press('Delete');
+    await page.waitForFunction(() => document.querySelectorAll('.cell')[3].textContent === '3');
+    // an empty column goes without a question
+    await page.getByLabel('Add a column').click();
+    await page.getByLabel(/Column D/).first().click();
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    assert.equal(await dialog.count(), 0);
   },
   async 'Excel files with dates, and dark mode'(page) {
     await page.emulateMedia({ colorScheme: 'dark' });
@@ -193,6 +259,7 @@ const results = await Promise.all(Object.entries(tests).filter(([n]) => !only ||
   const page = await ctx.newPage();
   page.setDefaultTimeout(10000);
   page.on('filechooser', () => {}); // start intercepting now; otherwise the first shortcut can win the race
+  page.on('dialog', (d) => d.accept()); // the browser's own "leave this page?"
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
