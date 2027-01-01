@@ -2,87 +2,71 @@
 
 # SimpleGraph
 ### Author: Adill Al-Ashgar
-#### Simple Windows GUI to create publication ready plots, with no code needed.
+#### Paste your data, get a publication-ready plot. No code needed.
 
-<img src="Images/SimpleGraph%20Logo.png" width="300">
-
-    - Quick data analysis
-    - Creating simple publication ready plots
-    - Visulising trends on the fly during data collection
-
-[![Github Repo](https://img.shields.io/badge/GitHub_Repo-SimpleGraph-yellow.svg)](https://github.com/Adillwma/SimpleGraph)
-[![Language](https://img.shields.io/badge/Language-Python-blue.svg)](https://www.python.org/) 
-[![Published](https://img.shields.io/badge/Published-2023-purple.svg)]()
+<img src="Images/SimpleGraph%20Logo.png" width="200">
 
 </div>
 
-# Introduction
-SimpleGraph is a lightweight data visualization tool written in Python, making use of the matplotlib library for generating plots and PyQt6 for the graphical user interface. It allows users to quickly create plots based on their data and make adjustments to the plot appearance. The program is especially suitable for laboratory settings where users may need to generate plots on the fly for methodology verification. SimpleGraphs ethos is to be as lightweight and simple as possible whilst containing all the necessary features to create publication-ready plots, including error bars and a multitude of fits. This README provides installation instructions and basic usage guidelines for the SimpleGraph application.
+<div align="center"><img src="Images/SimpleGraph_GUIV2.png" width="900" alt="SimpleGraph with a data table on the left, a figure with two fitted curves in the middle and its options on the right"></div>
 
-# Table of Contents
-- [Installation](#installation)
-- [Usage](#usage)
-- [License](#license)
-- [Contributions](#contributions)
-- [Contact](#contact)
+SimpleGraph is a small desktop app for turning measurements into figures: in the lab while the experiment is running, or at a desk while writing the paper.
 
-## Installation
-SimpleGraph is primarily developed for Windows users, and we provide a pre-packaged executable for easy installation on Windows. However, it can also be run on other operating systems by executing the Python code directly.
+## Three steps
 
-### Windows
-To install SimpleGraph on Windows, follow these steps:
+1. **Paste.** Copy cells from Excel, Origin or a text file and press <kbd>Ctrl</kbd>+<kbd>V</kbd>. Headers, X, Y and error columns are recognised. You can also open or drop CSV, TSV, TXT and XLSX files, or type.
+2. **Click what you want to change.** Click a label to rewrite it, a curve to restyle it, or a point to leave it out. Drag the legend to move it. Drag across the plot to zoom.
+3. **Export** with <kbd>Ctrl</kbd>+<kbd>E</kbd>, or copy the figure with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd>.
 
-1. Download the latest release of SimpleGraph here: [SimpleGraph Download](https://drive.google.com/file/d/1fdBlq7mpX2cDgnVoXMSmi4M9jnS1VNPJ/view?usp=sharing)
+## What it does
 
-2. Run the downloaded SimpleGraph_v1.exe file.
+- **Plots:** points, lines, steps, areas, bars, histograms and box plots, with any number of series, X and Y error bars, a second Y axis, log axes, and dates or text on the X axis.
+- **Fits:** linear, polynomial, exponential, power, logarithmic, sigmoid, Michaelis–Menten, Gaussian, Lorentzian, sine, or your own formula. Each gives parameters with standard errors, R², reduced χ², 95 % confidence bands and residuals. Starting values are found for you.
+- **Calculated columns:** for example `B / 2.5`, `ln(C)`, or `mean(B, C, D)` and `sd(B, C, D)` for replicates.
+- **Export:** PDF and SVG (vector), PNG and TIFF at any resolution, at the exact size in millimetres. The data can be saved beside the figure as CSV.
+- **Live files:** open a file an instrument is writing and choose *Follow file* to keep the plot up to date.
+- **Text:** `x^2`, `H_2O`, `V_{max}`, `10^{-3}` and `\mu` work in every label.
 
-### Other Operating Systems
-For users on operating systems other than Windows, you can run SimpleGraph by following these steps:
+### Made to be trusted
 
-1. Ensure that you have Python installed on your system. You can download Python from the official website: [Python Downloads](https://www.python.org/downloads/).
+- A cell that isn't a number turns red and is listed below the plot. Nothing is dropped in silence.
+- The screen and every export are drawn from the same description, so what you see is what you get.
+- Saving data beside a figure never replaces an existing file.
+- Everything can be undone, and your work is still there after closing the app.
+- A fit that fails or is doubtful says so, and why.
 
-2. Open a terminal or command prompt.
+### How fits are calculated
 
-3. Install the required Python libraries by running the following commands:
+Fits minimise squared residuals in Y. If a series has Y errors on every point, points are weighted by 1/σ² and the errors are taken as real standard deviations (`absolute_sigma=True` in SciPy). Otherwise all points count equally and the uncertainties come from the scatter. X errors are drawn but not used. Results are tested against SciPy for every model.
+
+## Install
+
+Installers for Windows, macOS and Linux are built by GitHub Actions and attached to [Releases](https://github.com/Adillwma/SimpleGraph/releases) for each version tag. They are not code-signed yet, so Windows and macOS show a warning the first time.
+
+Raw-data `.txt` files saved by version 1 can be opened directly. Version 1 itself, written in Python, is in [`legacy/`](legacy).
+
+## Build it yourself
+
+You need [Node.js](https://nodejs.org) 22 or later, [Rust](https://rustup.rs), and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system.
 
 ```bash
-pip install matplotlib
-pip install PyQt6
+npm install
 ```
-
-4. After successfully installing the necessary libraries, you can execute SimpleGraph by running the Python script.
 
 ```bash
-python SimpleGraph.py
+npm run app
 ```
 
-## Usage
-To use SimpleGraph:
+| Command | What it does |
+|---|---|
+| `npm run app` | Run the desktop app while developing |
+| `npm run app:build` | Build an installer |
+| `npm run dev` | Run the interface in a browser at `localhost:1420` |
+| `npm test` | Test fitting, importing and plotting |
+| `npm run build && npm run e2e` | Test the interface in a real browser (needs Playwright) |
+| `cargo test --manifest-path src-tauri/Cargo.toml` | Test file handling |
 
-1. Open the application.
-
-2. Enter some x and y data for at least one data series. This data can be comma seperated or just seperated by spaces.
-
-3. As you enter data the plot display will be automatically updated to give a live preview.
-
-4. Save the plot as a PNG image file at any time by clicking the "Save Plot" button.
-
-5. Additional fields exist in case you wish to customize your plot by adding a title, axis labels, error bars, line-of-fits and selecting plot types.
-
-It's important to note that SimpleGraph is not intended to replace more advanced plotting software like Origin, Matlab, or creating custom Python plots for complex data visualization tasks. Instead, it aims to provide a quick and simple solution for basic data plotting and may be just what you need in a pinch.
-
-<div align="center">
-<img src="Images/SimpleGraph_GUIV1.png" width="500"> 
-
-</div>
-
-
-
-<div align="center">
-<img src="Images/e.png" width="300"> 
-
-</div>
-
+`src/core` holds the calculations and drawing and knows nothing about the interface. `src/ui` is the interface (React). `src-tauri` is the desktop shell (Rust), which does all file access.
 
 # License
 This project is not currently licensed. Please contact for more information.
@@ -93,22 +77,4 @@ Contributions to this codebase are welcome! If you encounter any issues, bugs or
 # Contact
 For any further inquiries or for assistance in running the simulation, please feel free to reach out to me at adill@neuralworkx.com.
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+Figures use the bundled Liberation fonts, under the licence in [`public/fonts/LICENSE.txt`](public/fonts/LICENSE.txt).

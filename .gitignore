@@ -1,8 +1,16 @@
+# Node / web
+node_modules/
+dist/
+e2e/out/
 
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/
+
+# Legacy Python app
 __pycache__/
 Private/
 build/
-dist/
 pyinstaller_config.json
 Old ui's/
 *.exe
